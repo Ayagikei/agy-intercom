@@ -1,0 +1,41 @@
+{
+  "agy-intercom-session": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "./bin/agy-intercom.sh hook session-start",
+        "timeout": 20
+      }
+    ]
+  },
+  "agy-intercom-turn": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/agy-intercom.sh hook pre-invocation",
+        "timeout": 8
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "./bin/agy-intercom.sh hook stop",
+        "timeout": 8
+      }
+    ]
+  },
+  "agy-intercom-tool-id": {
+    "PreToolUse": [
+      {
+        "matcher": "mcp_tool|.*intercom.*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "./bin/agy-intercom.sh hook pre-tool-use",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}

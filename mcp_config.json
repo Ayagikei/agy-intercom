@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "intercom": {
+      "command": "/bin/sh",
+      "args": [
+        "${PLUGIN_ROOT}/bin/agy-intercom.sh",
+        "mcp"
+      ]
+    }
+  }
+}

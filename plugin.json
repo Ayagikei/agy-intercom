@@ -1,0 +1,19 @@
+{
+  "name": "agy-intercom",
+  "displayName": "Antigravity Intercom",
+  "version": "0.1.0",
+  "description": "Session-to-session intercom for Google Antigravity: discover peers grouped by project/cwd with live title and status, message or ask other conversations, and hold cooperative resource leases for builds, verification and emulators.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "List other Antigravity sessions working in this project and what they are doing",
+    "Claim verify lock for this project before running the test suite",
+    "Ask the session editing the same module whether it is safe to build now"
+  ],
+  "author": {
+    "name": "Ayagikei",
+    "url": "https://github.com/Ayagikei"
+  },
+  "repository": "https://github.com/Ayagikei/agy-intercom.git",
+  "homepage": "https://github.com/Ayagikei/agy-intercom#readme",
+  "license": "MIT"
+}

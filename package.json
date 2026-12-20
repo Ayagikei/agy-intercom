@@ -1,0 +1,28 @@
+{
+  "name": "agy-intercom",
+  "version": "0.1.0",
+  "description": "Session intercom and cooperative resource leases for Google Antigravity — MCP tools, hooks and CLI",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "bin": {
+    "agy-intercom": "./bin/agy-intercom.mjs"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs",
+    "install:plugin": "node scripts/install.mjs",
+    "install:link": "node scripts/install.mjs --link",
+    "uninstall:plugin": "node scripts/uninstall.mjs"
+  },
+  "keywords": [
+    "antigravity",
+    "agy",
+    "antigravity-plugin",
+    "intercom",
+    "mcp",
+    "multi-agent",
+    "coordination"
+  ]
+}
