@@ -7,6 +7,9 @@ multiple Antigravity sessions on the same machine discover each other, inspect t
 and leases grouped by same project by default, message or ask peers directly, and reserve builds,
 verification and emulators with cooperative leases.
 
+It also bridges to the local Pi intercom broker when available, so Antigravity and Pi sessions can
+discover and message each other across runtimes.
+
 Zero third-party dependencies. Requires Node.js >= 22.
 
 ---
@@ -30,6 +33,13 @@ Zero third-party dependencies. Requires Node.js >= 22.
 - **Session status and titles**: titles, running/idle status, project, cwd, branch, step count,
   declared `topic` / `role` / `note` and held leases come from Antigravity's live data plus the
   plugin's registration.
+
+- **Cross-runtime Pi intercom**: when `~/.pi/agent/intercom/broker.sock` is available, `intercom_list`
+  also returns Pi sessions (`runtime: "pi"`, ref `pi:<short-id>`) grouped by the same project/scope
+  rules, and `intercom_send` / `intercom_ask` route to Pi by `pi:<ref|name>`. Pi-originated messages
+  reach AGY through a bridge; to avoid wasting tokens, only currently active AGY sessions or sessions
+  stopped within `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` (default 60s, `0` = active only) are registered and
+  can be woken natively. Stale idle sessions get inbox delivery without a wake.
 
 ---
 
@@ -86,10 +96,10 @@ An Antigravity plugin is `plugin.json` + `mcp_config.json` + `hooks.json` + `rul
 
 | Tool | Purpose |
 | --- | --- |
-| `intercom_list` | Default `scope="project"`: `same_cwd` / `same_project_other_cwd` groups; `scope="all"` expands `other_projects`. Returns status, `topic`, leases and hidden project/session counts; default window is recently active + running, `include_all` includes history |
-| `intercom_send` | Send a message to a session (`to` accepts a ref, full id or unique title substring) |
-| `intercom_ask` | Send a question and wait for `intercom_reply` (default 60s, max 150s; `0` sends without waiting) |
-| `intercom_reply` | Reply to an asker by `askId`; delivers and ends its wait |
+| `intercom_list` | Default `scope="project"`: `same_cwd` / `same_project_other_cwd` groups; `scope="all"` expands `other_projects`. Returns status, `topic`, leases and hidden project/session counts plus reachable Pi peers (`runtime: "pi"`, ref `pi:<short-id>`); default window is recently active + running, `include_all` includes history |
+| `intercom_send` | Send a message to an AGY session (ref, full id, unique title) or a Pi peer (`pi:<ref|name>`, or a unique bare Pi name when no AGY target matches) |
+| `intercom_ask` | Send a question and wait for `intercom_reply` (default 60s, max 150s; `0` sends without waiting). Pi asks wait on their broker connection and close if they time out |
+| `intercom_reply` | Reply to an asker by `askId`; delivers to AGY natively or through the Pi broker and ends the wait |
 | `intercom_status` | Declare `topic` / `role` / `note` / `declared_state` |
 | `intercom_claim` | Acquire or renew a resource lease; when denied, returns holder and `retry_after_sec` |
 | `intercom_release` | Release one resource, or all leases held by this session when `resource` is omitted |
@@ -99,6 +109,40 @@ An Antigravity plugin is `plugin.json` + `mcp_config.json` + `hooks.json` + `rul
 
 `rules/AGENTS.md` is the canonical plugin-level rule file (English) for coordination, lease
 discipline, messaging and feedback tracking.
+
+### Pi intercom adapter
+
+The adapter is enabled by default and only activates when a local pi-intercom broker socket exists
+(`~/.pi/agent/intercom/broker.sock`, or `$PI_CODING_AGENT_DIR/intercom/broker.sock`). It speaks
+pi-intercom protocol v1 (length-prefixed JSON) using only Node.js built-ins, so Pi's `tsx` runtime is
+not required. AGY-only sessions work unchanged when Pi is absent.
+
+- **AGY → Pi**: `intercom_list` probes the broker briefly with a transient session and merges Pi
+  peers into the normal `same_cwd` / `same_project_other_cwd` / `other_projects` groups with
+  `runtime: "pi"` and refs `pi:<8-char>`. `intercom_send` and `intercom_ask` use a short-lived
+  broker client to deliver to the target; Pi asks set `expectsReply` and wait for a matching
+  `replyTo`, while the Pi ask timeout is connection-bound (no late reply after closing).
+- **Pi → AGY bridge**: a small daemon (`bin/pi-bridge.mjs`) registers eligible AGY sessions into the
+  Pi roster as `agy:<short>` (model `antigravity`, status running/idle, cwd) and listens for Pi
+  messages. Hooks auto-start it (`AGY_INTERCOM_PI_AUTOSTART=off` disables) and it exits once no
+  eligible session remains. Inbound Pi messages go to AGY natively (waking the session) only when
+  the target is **active** (`RUNNING`, or a just-started working turn), or **stopped recently**
+  within `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` (default `60`; set `0` for active-only). Older idle
+  sessions are never woken: the message is queued to their hook inbox and appears on the next model
+  call. This bounds token use from waking long-dormant conversations.
+- **Pi asks**: a Pi message with `expectsReply` becomes an AGY ask record with `transport: "pi"`.
+  Replying via `intercom_reply({ ask_id, session_id, message })` sends the answer back through the
+  Pi broker with `replyTo` set to the original Pi message id.
+
+Environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGY_INTERCOM_PI` | `on` | Set `off` / `0` / `false` to disable the Pi adapter entirely |
+| `AGY_INTERCOM_PI_BROKER_SOCKET` | auto | Override the Pi broker socket path (useful for tests or custom setups) |
+| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | How long after Stop an idle AGY session may still be woken from Pi; `0` = active sessions only |
+| `AGY_INTERCOM_PI_AUTOSTART` | `on` | Whether hooks may auto-spawn the bridge daemon; `off` requires manual lifecycle |
+| `AGY_INTERCOM_PI_POLL_MS` | `2000` | Bridge eligibility/presence poll interval (minimum 100) |
 
 ### Runtime locale
 
@@ -198,6 +242,11 @@ node bin/agy-intercom.mjs feedback --list
 - Talks only to local loopback and the local Antigravity language server; the csrf token exists only
   in memory and in the environment of the `agentapi` child process, and is never written to state
   files or printed.
+
+- Cross-runtime Pi messages traverse only the local pi-intercom broker socket; the adapter registers
+  transient clients for AGY→Pi sends/asks and, while an AGY session is eligible, a bridge session
+  `agy:<short>` in the Pi roster (name, cwd, status, model, pid). It adds no extra message storage
+  beyond the normal AGY inbox/asks/log files and never writes Pi configuration.
 - Leases are **cooperative**, not enforced locks: they rely on participating sessions following
   `rules/AGENTS.md` and do not stop processes that bypass the plugin. TTL is capped at 24 hours
   (caller-provided `ttl_sec`), default 30 minutes.
@@ -212,9 +261,17 @@ node bin/agy-intercom.mjs feedback --list
   between two live sessions (to avoid disturbing running conversations), and whether `PreToolUse`
   sees the MCP tool name and auto-fills `session_id` via `overwrite`; if not, explicit `session_id`
   is the fallback. One fresh conversation can confirm both.
-- **Single-user, local Antigravity only**: no cross-machine support and no interop with
-  Pi/Claude/Codex intercom (no multi-host protocol layer). Running CLI hubs are included in the list
-  too.
+- **Single-user, local only**: no cross-machine support (including Pi's SSH relay) and no
+  Claude/Codex interop. AGY↔Pi interop is local to one machine through the pi-intercom broker;
+  running CLI hubs are included in the AGY list too.
+- **Pi adapter scope**: speaks pi-intercom protocol v1 using Node sockets; verified with a fake
+  broker and the local real `pi-intercom` broker/CLI (v0.19.0: peer listing and a bridge session
+  registered as `agy:<short>`). Windows named-pipe/TCP Pi transport is unverified. AGY→Pi asks are
+  connection-bound and close on timeout (no late reply); Pi peers have no AGY leases or declared
+  topics. Pi→AGY native wake is intentionally limited to active sessions or sessions stopped within
+  the wake window (default 60s) — older idle sessions only get inbox delivery. If hooks cannot
+  auto-start the bridge (`AGY_INTERCOM_PI_AUTOSTART=off`), run `node bin/pi-bridge.mjs --daemon`
+  manually; it exits when no eligible AGY session remains.
 - **`agentapi` returns success for a nonexistent recipient**: probing `send-message` with a
   nonexistent UUID echoed success from the host. "Delivered" therefore does not prove the target
   exists or acted; a target deleted between listing and sending can be silently lost. Getting live
@@ -242,9 +299,10 @@ npm test        # node --test tests/*.test.mjs
 agy plugin validate . --strict
 ```
 
-Tests use a local fake hub (HTTP mock for `GetAllCascadeTrajectories`) and a fake `agentapi` script
-covering: project grouping and `scope` default/expand/invalid/unresolved fallback, unregistered
-sessions, self identity resolution, lease mutual exclusion/renewal/expiry/concurrency/wait, native
-delivery arguments, inbox fallback and hook injection, Stop continuation, ask/reply and late
-answers, feedback document/tool/CLI, locale detection and localized prompts, MCP protocol and the
-shell launcher.
+Tests use a local fake hub (HTTP mock for `GetAllCascadeTrajectories`), a fake `agentapi` script, and
+an in-process fake pi-intercom broker/Unix socket. Coverage: project grouping and `scope`
+default/expand/invalid/unresolved fallback, unregistered sessions, self identity resolution, lease
+mutual exclusion/renewal/expiry/concurrency/wait, native delivery arguments, inbox fallback and hook
+injection, Stop continuation, ask/reply and late answers, feedback document/tool/CLI, locale
+detection and localized prompts, Pi peer listing/scope, AGY→Pi send/ask/reply correlation, Pi→AGY
+wake eligibility/inbox fallback/bridge registration, MCP protocol and the shell launcher.

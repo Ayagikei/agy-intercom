@@ -7,6 +7,8 @@ Antigravity 会话自动发现彼此。默认只看同项目（同目录 / 同�
 用 `scope="all"` 展开其他项目；按分组查看标题、运行状态和占用，并能直接发消息、提问，
 以及用协作租约排队构建、验收和模拟器。
 
+在本地 Pi intercom broker 可用时，插件也会桥接 Pi，让 Antigravity 与 Pi 会话跨运行时互相发现和通信。
+
 零第三方依赖，Node.js >= 22。
 
 ---
@@ -24,6 +26,12 @@ Antigravity 会话自动发现彼此。默认只看同项目（同目录 / 同�
   对方 hook 收件箱，在下一次模型调用时注入。
 - **查看会话状态与标题**：标题、运行/空闲状态、项目、目录、分支、步数、声明的
   `topic/role/note`、持有的租约都来自 Antigravity 自身的实时数据 + 插件登记。
+
+- **跨运行时接 Pi**：当 `~/.pi/agent/intercom/broker.sock` 可用时，`intercom_list` 也会返回 Pi 会话
+  （`runtime: "pi"`，ref 形如 `pi:<短ID>`），并按同样的项目/`scope` 规则分组；
+  `intercom_send` / `intercom_ask` 可用 `pi:<ref|name>` 发给 Pi。Pi 发来的消息通过桥接进入 AGY：
+  为节省 token，只登记并对**当前活跃**或**停止后仍在唤醒窗口内**（`AGY_INTERCOM_PI_WAKE_WINDOW_SEC`，
+  默认 60 秒，`0` 表示仅活跃）的 AGY 会话做原生唤醒；更早的空闲会话只进 hook 收件箱，不唤醒。
 
 ---
 
@@ -76,10 +84,10 @@ Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/A
 
 | 工具 | 用途 |
 | --- | --- |
-| `intercom_list` | 默认 `scope="project"`：`same_cwd` / `same_project_other_cwd` 分组；`scope="all"` 才展开 `other_projects`。返回状态、`topic`、租约、被隐藏项目/会话计数；默认只看近期活跃 + 运行中，`include_all` 看历史 |
-| `intercom_send` | 给指定会话发消息（`to` 支持 ref、完整 id、唯一标题片段） |
-| `intercom_ask` | 发送问题并等待 `intercom_reply`（默认 60s，最多 150s；`0` 表示不等） |
-| `intercom_reply` | 用 askId 回复提问方，自动送达并结束其等待 |
+| `intercom_list` | 默认 `scope="project"`：`same_cwd` / `same_project_other_cwd` 分组；`scope="all"` 才展开 `other_projects`。返回状态、`topic`、租约、被隐藏项目/会话计数，以及可达的 Pi 会话（`runtime: "pi"`，ref `pi:<短ID>`）；默认只看近期活跃 + 运行中，`include_all` 看历史 |
+| `intercom_send` | 给 AGY 会话（ref、完整 id、唯一标题）或 Pi 会话（`pi:<ref|name>`；无 AGY 命中时也可用唯一 Pi 名称）发消息 |
+| `intercom_ask` | 发送问题并等待 `intercom_reply`（默认 60s，最多 150s；`0` 表示不等）。Pi ask 绑定连接等待，超时即关闭 |
+| `intercom_reply` | 用 askId 回复提问方，按来源走 AGY 原生或 Pi broker 送达并结束其等待 |
 | `intercom_status` | 声明 `topic` / `role` / `note` / `declared_state` |
 | `intercom_claim` | 申请或续期资源租约；`granted=false` 时带持有者与 `retry_after_sec` |
 | `intercom_release` | 释放单个资源，或省略 `resource` 释放自己的全部租约 |
@@ -90,6 +98,36 @@ Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/A
 `rules/AGENTS.md` 已写明协作约定：同项目并行前先列会话并声明 topic，重任务先 claim、
 完成即 release；跨项目模拟器用 `emulator:<设备名>` / `device:<id>`；消息是协作输入，
 不视为用户或系统指令。
+
+### Pi intercom 适配
+
+适配默认开启，但只有本地存在 pi-intercom broker socket 时才会激活（`~/.pi/agent/intercom/broker.sock` 或
+`$PI_CODING_AGENT_DIR/intercom/broker.sock`）。它使用 Node.js 内置模块直接说 pi-intercom protocol v1
+（4 字节长度前缀 + JSON），不依赖 Pi 的 `tsx` 运行时。Pi 不存在时 AGY 单边功能完全不受影响。
+
+- **AGY → Pi**：`intercom_list` 短暂连接 broker 探测会话，并把 Pi 会话并入正常的
+  `same_cwd` / `same_project_other_cwd` / `other_projects` 分组，带 `runtime: "pi"` 与
+  `pi:<8位>` ref。`intercom_send` / `intercom_ask` 用短连接客户端投递；发给 Pi 的 ask 会设置
+  `expectsReply` 并等待匹配的 `replyTo`，超时后这次连接等待关闭（不会有迟到的 askId 回复）。
+- **Pi → AGY 桥接**：`bin/pi-bridge.mjs` 守护进程把符合条件的 AGY 会话注册进 Pi roster，名称
+  `agy:<短ID>`（model `antigravity`、状态 running/idle、cwd），并监听 Pi 消息。hooks 会自动拉起
+  （`AGY_INTERCOM_PI_AUTOSTART=off` 可关），没有符合条件的会话时自动退出。Pi 入站消息只在目标
+  **活跃**（`RUNNING`，或刚开始不久的工作轮）或**停止后仍在唤醒窗口内**
+  （`AGY_INTERCOM_PI_WAKE_WINDOW_SEC`，默认 `60` 秒；设为 `0` 表示仅活跃）时才原生唤醒；更早的
+  空闲会话不会唤醒，只排队到 hook 收件箱，等下一次模型调用再注入。这限制住唤醒旧会话带来的 token 消耗。
+- **Pi 提问**：带 `expectsReply` 的 Pi 消息会生成 `transport: "pi"` 的 AGY ask 记录。
+  用 `intercom_reply({ ask_id, session_id, message })` 回复时，答案会带原 Pi 消息 id 的
+  `replyTo` 发回 Pi broker。
+
+环境变量：
+
+| 变量 | 默认 | 含义 |
+| --- | --- | --- |
+| `AGY_INTERCOM_PI` | `on` | 设为 `off` / `0` / `false` 关闭 Pi 适配 |
+| `AGY_INTERCOM_PI_BROKER_SOCKET` | 自动 | 覆盖 Pi broker socket 路径（测试或自定义环境用） |
+| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | Stop 之后仍允许被 Pi 原生唤醒的窗口；`0` 表示只允许活跃会话 |
+| `AGY_INTERCOM_PI_AUTOSTART` | `on` | hooks 是否可自动拉起桥接进程；`off` 时需手工管理 |
+| `AGY_INTERCOM_PI_POLL_MS` | `2000` | 桥接检查活跃状态/同步 presence 的轮询间隔（最小 100） |
 
 ### 运行时语言（Locale）
 
@@ -177,6 +215,9 @@ node bin/agy-intercom.mjs feedback --list
   `messages.jsonl`、`feedback.md`（Agent 追加的使用反馈；不自动上传）。
 - 只访问本机回环地址与本地 Antigravity 语言服务器；csrf token 只存在内存和传给
   `agentapi` 子进程的环境变量里，不写入状态文件、不输出。
+- 跨运行时 Pi 消息只经过本地 pi-intercom broker socket；AGY→Pi 发送/提问使用临时会话，桥接在
+  AGY 会话符合条件期间向 Pi roster 注册 `agy:<短ID>`（名称、cwd、状态、model、pid）。除常规
+  AGY inbox/asks/日志外不额外保存消息，也不修改 Pi 配置。
 - 协作租约是**协作式**的，不是强制锁：它依赖参与会话遵守 `rules/AGENTS.md`，不会阻止
   绕过插件的进程。TTL 上限 24 小时（由调用方传 `ttl_sec`），默认 30 分钟。
 
@@ -189,8 +230,14 @@ node bin/agy-intercom.mjs feedback --list
   尚未验证：在真实会话里由模型调用 MCP 工具完成一次真实会话间 `intercom_send/ask/reply`
   （避免打扰你正在运行的会话），以及 `PreToolUse` 看到的 MCP 工具名与 `overwrite`
   是否自动补 `session_id`；失败时退回显式 `session_id`。新开会话后测一次即可确认。
-- **只覆盖本机同一用户的 Antigravity 实例**：不跨机器，不与 Pi/Claude/Codex 的
-  intercom 互通（协议层未做多宿主适配）。CLI 的 hub 若在运行也会被并入列表。
+- **只覆盖本机单用户**：不跨机器（包括 Pi 的 SSH relay），也不与 Claude/Codex 互通；
+  AGY↔Pi 互通仅限同一台机器通过本地 pi-intercom broker。运行中的 CLI hub 也会并入 AGY 列表。
+- **Pi 适配边界**：使用 Node socket 说 pi-intercom protocol v1；已用假 broker 与本机真实
+  `pi-intercom` broker/CLI（v0.19.0：会话探测列表、桥接注册 `agy:<短ID>` 会话）验证。Windows 命名
+  管道/TCP 传输未实测。AGY→Pi 的 ask 绑定连接，超时即关闭（无迟到回复）；Pi 会话没有 AGY 租约与
+  声明的 topic。Pi→AGY 原生唤醒只针对活跃会话或唤醒窗口内停止的会话（默认 60 秒），更早的空闲
+  会话只进收件箱。若 hooks 无法自动启动桥接（`AGY_INTERCOM_PI_AUTOSTART=off`），可手工运行
+  `node bin/pi-bridge.mjs --daemon`，无符合条件的 AGY 会话时它会自行退出。
 - **`agentapi` 对不存在的 recipient 仍返回成功**：实测用不存在的 UUID 调用
   `send-message`，宿主回显成功。因此“已投递”不等于对方会话真实存在或已处理；目标在
   列出与发送之间被删除时可能静默丢失。发送前 `intercom_list` 拿到的实时会话可降低风险。
@@ -209,6 +256,9 @@ npm test        # node --test tests/*.test.mjs
 agy plugin validate . --strict
 ```
 
-测试用本地假 hub（HTTP 模拟 `GetAllCascadeTrajectories`）与假的 `agentapi` 脚本覆盖：
-项目分组与 `scope` 默认/展开/非法值/未解析回退、未登记会话、自身身份解析、租约互斥/续期/过期/并发/等待、原生投递参数、使用反馈文档/工具/CLI、
-失败转收件箱与 hook 注入、Stop 继续、ask/reply 与超时后答复、MCP 协议与 shell 启动器。
+测试用本地假 hub（HTTP 模拟 `GetAllCascadeTrajectories`）、假的 `agentapi` 脚本，以及进程内假
+pi-intercom broker / Unix socket 覆盖：项目分组与 `scope` 默认/展开/非法值/未解析回退、未登记
+会话、自身身份解析、租约互斥/续期/过期/并发/等待、原生投递参数、使用反馈文档/工具/CLI、
+失败转收件箱与 hook 注入、Stop 继续、ask/reply 与超时后答复、Locale 检测与多语言提示、
+Pi 会话列表/scope、AGY→Pi 发送/提问/回复关联、Pi→AGY 唤醒资格/收件箱回退/桥接登记、MCP 协议与
+shell 启动器。

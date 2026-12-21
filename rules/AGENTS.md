@@ -58,6 +58,30 @@ SessionStart injects this session's `session_id` (8-char short ID), title, proje
 - Before finishing, set `declared_state` to `idle` when appropriate and release leases so peers do
   not wait for expiry.
 
+## Cross-runtime Pi intercom
+
+- When the local Pi intercom broker is running, `intercom_list` also returns Pi sessions marked
+  `runtime: "pi"` with refs like `pi:1a2b3c4d`. They follow the same default `scope="project"`
+  filtering grouped by cwd/repo; use `scope="all"` to find Pi peers in other projects. Pi sessions have
+  no AGY leases or declared topics, so their `leases` list is empty.
+- Address Pi peers explicitly with `pi:<ref>` or `pi:<unique name>`; a bare unique Pi name also
+  works as a fallback when no AGY session matches. Prefer `pi:<ref>` when a Pi name could collide
+  with an AGY title. Pi messages are delivered through the local pi-intercom broker (an idle Pi
+  session wakes natively).
+- Pi asks use the same `intercom_ask` / `intercom_reply` flow. The reply must include the
+  `ask_id` from the incoming ask message. An AGY ask to Pi is bound to the waiting connection: if
+  `intercom_ask` returns `answered=false` with `runtime: "pi"` after the timeout, that wait is
+  closed (there is no pending askId to answer later); use `intercom_send` for long-running work or
+  ask again.
+- Pi-originated messages reach AGY through the bridge: active AGY sessions, and sessions stopped
+  within `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` (default 60s, `0` = active only), are registered in the
+  Pi roster as `agy:<short>` and may be woken natively. Older idle/offline sessions are not woken by
+  Pi; messages queue in their hook inbox and appear on the next model call. Do not increase the wake
+  window to bypass this or expect an old AGY session to respond immediately.
+- If the Pi broker is not running, AGY-only intercom works unchanged. `pi_unavailable` /
+  `pi_disabled` from a Pi target means the optional adapter is absent or disabled: fall back to AGY
+  sessions, note it once, and do not loop retry.
+
 ## Usage feedback and continuous improvement
 
 The plugin is under active hardening. When you hit a problem while using `agy-intercom`, protect the
@@ -83,12 +107,16 @@ Record:
 
 Do not record (expected design or caller mistakes):
 
-- Wrong resource names, `to` or other argument typos, empty messages, or invalid `scope="world"`
+- Wrong resource names, `to` or other argument typos, empty messages, invalid `scope="world"`
   returning `bad_scope`; retry with valid arguments.
 - `granted=false` when a peer legitimately holds the lease, `intercom_ask` returning `answered=false`
   with a pending askId after `timeout_sec`, or a peer receiving a message without acting.
 - Failing builds/tests in the user's project, behavior documented under README "Known limitations",
   private user/session content, full transcripts, csrf tokens or secrets.
+
+- Pi adapter expected states: `pi_unavailable` / `pi_disabled` when no Pi broker is running or the
+  adapter is off, `pi_target_not_found` for a mistyped Pi ref/name, a Pi ask timeout closing its
+  wait, or an old idle AGY session receiving a Pi message only in its hook inbox.
 
 Entry format (`intercom_feedback` adds timestamp, version, session title and the header on first
 write):

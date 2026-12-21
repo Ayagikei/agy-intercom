@@ -17,9 +17,10 @@ import {
 } from '../lib/service.mjs';
 import { discoverHubs, listLiveConversations } from '../lib/hub.mjs';
 import { listSessions, readSession } from '../lib/store.mjs';
-import { VERSION, shortId } from '../lib/util.mjs';
+import { VERSION, isProcessAlive, shortId } from '../lib/util.mjs';
 import { addFeedback, ensureFeedbackFile, feedbackFile } from '../lib/feedback.mjs';
 import { detectLocale } from '../lib/locale.mjs';
+import { getPiConfig, piBrokerAvailable, readPiBridgePid } from '../lib/pi-adapter.mjs';
 
 const dir = dataDir();
 
@@ -225,12 +226,22 @@ async function main() {
     const hubs = discoverHubs({ refresh: true });
     const live = await listLiveConversations({ refresh: true }).catch((err) => ({ conversations: [], errors: [{ hub: 'all', message: String(err?.message || err) }] }));
     const localeInfo = detectLocale({ env });
+    const piCfg = getPiConfig(env);
+    const piBridge = readPiBridgePid(dir);
     printJson({
       version: VERSION,
       node: process.version,
       dataDir: dir,
       locale: localeInfo.locale,
       localeSource: localeInfo.source,
+      pi: {
+        enabled: piCfg.enabled,
+        socketPath: piCfg.socketPath,
+        socketAvailable: piBrokerAvailable(piCfg),
+        wakeWindowSec: piCfg.wakeWindowSec,
+        bridgePid: piBridge?.pid || null,
+        bridgeRunning: Boolean(piBridge && isProcessAlive(piBridge.pid))
+      },
       feedbackPath: feedbackFile(dir),
       feedbackExists: existsSync(feedbackFile(dir)),
       platform: process.platform,
@@ -276,6 +287,8 @@ async function main() {
       '  agy-intercom feedback --category C --symptom S [--session <ref>] [--tool T] [--error-code E] [--fallback F] [--suggestion X] [--detail D]',
       '  agy-intercom feedback --list',
       '  agy-intercom doctor',
+      '',
+      '  Pi peers appear in list as pi:<8-char>; send/ask accept pi:<ref|name> (default wake window 60s after stop, override AGY_INTERCOM_PI_WAKE_WINDOW_SEC).',
       ''
     ].join('\n')
   );
