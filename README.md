@@ -1,138 +1,175 @@
 # agy-intercom
 
-Google Antigravity（`agy` 桌面端）的会话互通插件。让同一台机器上并行运行的多个
-Antigravity 会话自动发现彼此。默认只看同项目（同目录 / 同仓库其他 worktree），需要时
-用 `scope="all"` 展开其他项目；按分组查看标题、运行状态和占用，并能直接发消息、提问，
-以及用协作租约排队构建、验收和模拟器。
+English | [简体中文](README.zh-CN.md)
 
-零第三方依赖，Node.js >= 22。
+A session intercom and coordination plugin for Google Antigravity (`agy` desktop app). It lets
+multiple Antigravity sessions on the same machine discover each other, inspect titles, live status
+and leases grouped by same project by default, message or ask peers directly, and reserve builds,
+verification and emulators with cooperative leases.
 
----
-
-## 它解决什么
-
-- **同项目、同目录并行**：`intercom_list` 默认 `scope="project"`，只看同目录/同仓库其他
-  worktree 正在做的会话及声明的任务；重编译、重测试、独占验收前用
-  `intercom_claim("verify:<project>")` / `"build:<project>"` 排队，避免同时跑两套。
-- **跨项目协调设备**：用 `intercom_claim("emulator:<设备名>")`、`"device:<id>"` 约定
-  模拟器或真机占用，默认 30 分钟自动过期，防止崩溃的会话永久占坑。需要查看其他项目的
-  会话时显式 `intercom_list({ scope: "all" })`（CLI `--all-projects`）；租约列表始终全局。
-- **直接会话通信**：`intercom_send` 把消息送进对方会话；空闲会话会被原生唤醒。
-  `intercom_ask` / `intercom_reply` 支持带 askId 的问答；原生通道不可用时消息进入
-  对方 hook 收件箱，在下一次模型调用时注入。
-- **查看会话状态与标题**：标题、运行/空闲状态、项目、目录、分支、步数、声明的
-  `topic/role/note`、持有的租约都来自 Antigravity 自身的实时数据 + 插件登记。
+Zero third-party dependencies. Requires Node.js >= 22.
 
 ---
 
-## 现成方案调研
+## What it solves
 
-| 方案 | 形态 | 已覆盖 | 与本需求的差距 |
+- **Same-project parallel work**: `intercom_list` defaults to `scope="project"` and shows sessions
+  working in the same directory or other worktrees of the same repo, plus their declared tasks. Use
+  `intercom_claim("build:<project>")` or `intercom_claim("verify:<project>")` to serialize rebuilds,
+  heavy tests or exclusive acceptance before running them, so two sessions do not run the same heavy
+  step at once.
+- **Cross-project device coordination**: reserve emulators or physical devices with
+  `intercom_claim("emulator:<device name>")` or `"device:<id>"`. Leases expire after 30 minutes by
+  default so a crashed session cannot hold a resource forever. Use
+  `intercom_list({ scope: "all" })` (CLI `--all-projects`) when you need to see sessions in other
+  projects; lease views are always global.
+- **Direct session messaging**: `intercom_send` delivers a message into another session and wakes an
+  idle peer through Antigravity's native channel. `intercom_ask` / `intercom_reply` add correlated
+  question/answer with an `askId`; when native wake is unavailable, messages are queued in the
+  recipient's hook inbox and injected on its next model call.
+- **Session status and titles**: titles, running/idle status, project, cwd, branch, step count,
+  declared `topic` / `role` / `note` and held leases come from Antigravity's live data plus the
+  plugin's registration.
+
+---
+
+## Existing options
+
+| Option | Shape | Covered | Gap for this use case |
 | --- | --- | --- | --- |
-| [`OnlyTerp/agy-connect`](https://github.com/OnlyTerp/agy-connect) | Python CLI + MCP，连接 Antigravity 桌面端语言服务器 | 列会话、读轨迹、发消息、ask、watch；走原生 `agentapi` | 不是 AGY 插件，无 hooks 自动登记与收件箱兜底；只输出工作区名而非完整项目/cwd 分组；没有资源租约/占用 |
-| [`ctliz/agent-intercom-agy`](https://github.com/ctliz/agent-intercom-agy)（Agent Intercom，pi-intercom 血统） | AGY 插件：MCP + hooks + rules，跨 harness 本地 broker | 跨 Claude/Codex/Pi/OpenCode 的会话通信、team、ask/reply；AGY 原生唤醒主要在 CLI 场景 | 面向跨 harness 消息，无按项目/worktree/cwd 分组与会话实时状态；没有 build/verify/emulator 租约；桌面端常退化为轮询 |
-| [`iambashar/agent-intercom`](https://github.com/iambashar/agent-intercom) | MCP 邮箱 + AGY 原生推送 hook | 跨 Claude/Codex/Antigravity 的 `mail_send/check/peers`，空闲唤醒 | 仅邮箱层，无项目分组、状态看板、资源互斥 |
-| 内置 `swarm` / `manage_swarm` | 单个会话内的子代理编排 | 同一会话的子代理消息板与状态 | 只服务于一个 coordinator 的子代理，不能连接独立会话，也不能跨项目排队 |
+| [`OnlyTerp/agy-connect`](https://github.com/OnlyTerp/agy-connect) | Python CLI + MCP connected to the Antigravity desktop language server | Lists sessions, reads trajectories, sends messages, ask, watch; uses native `agentapi` | Not an AGY plugin; no auto-registration hooks or inbox fallback; reports workspace names rather than grouped project/cwd views; no resource leases |
+| [`ctliz/agent-intercom-agy`](https://github.com/ctliz/agent-intercom-agy) (Agent Intercom, pi-intercom lineage) | AGY plugin: MCP + hooks + rules with a cross-harness local broker | Cross Claude/Codex/Pi/OpenCode messaging, teams, ask/reply; native AGY wake mostly in CLI scenarios | Focused on cross-harness messaging; no project/worktree/cwd grouping or live status view; no build/verify/emulator leases; often degrades to polling on desktop |
+| [`iambashar/agent-intercom`](https://github.com/iambashar/agent-intercom) | MCP mailbox + AGY native push hook | Cross Claude/Codex/Antigravity `mail_send/check/peers` with idle wake | Mailbox layer only; no project grouping, status board or resource locking |
+| Built-in `swarm` / `manage_swarm` | Subagent orchestration inside one conversation | Message board and status for subagents of one coordinator | Connects only subagents of one session, not independent discussions, and cannot queue across projects |
 
-因此这里实现 `agy-intercom`：沿用 Antigravity 原生插件机制，把「会话发现 + 项目分组 +
-状态/标题 + 原生投递 + 协作租约」做在一个小插件里，不与现有 cross-harness broker
-竞争。
+`agy-intercom` therefore implements session discovery, project grouping, live title/status, native
+delivery and cooperative leases as one small native Antigravity plugin, without competing with
+existing cross-harness brokers.
 
 ---
 
-## 实现方式
+## How it works
 
-Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/AGENTS.md`。
+An Antigravity plugin is `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/AGENTS.md`.
 
-- **会话身份与登记**：`hooks.json` 的 `SessionStart` 收到
-  `{conversationId, cwd, workspacePaths, modelName, ...}`，据此登记会话，并通过
-  Antigravity 桌面端的本地语言服务器补全标题、项目、分支。会话获得 8 位短 ID
-  （`ref`），随身份系统消息注入。
-- **实时会话列表**：读取 `~/.gemini/<product>/daemon/hub_<port>.json`（pid、httpPort、
-  csrfToken），在 `127.0.0.1` 调用 ConnectRPC
-  `exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories`，得到
-  标题、`RUNNING/IDLE`、工作区路径、git 仓库名、分支、步数、最近修改时间。
-  项目键优先用 `repository.computedName`，因此同一仓库的不同 worktree 会归到
-  `same_project_other_cwd`；同一目录归到 `same_cwd`。
-- **消息投递**：调用 Antigravity 自带二进制
-  `agentapi send-message --title=... -- <recipientId> <content>`（环境变量
-  `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN`），走桌面端原生的代理间通道，
-  会唤醒空闲会话。失败时写入 `inbox/<id>.jsonl`，由对方 `PreInvocation` / `Stop` hook
-  在下一次模型调用或收尾前注入；`Stop` 还会让收到消息的会话继续一轮，避免消息被晾着。
-- **ask / reply**：ask 记录在 `asks/`，回复写入 `replies/`，`intercom_ask` 在限定时间内
-  轮询等待，`intercom_reply` 同时原生投递答复；超时后答复仍会作为新消息送达。
-- **协作租约**：`leases/` 下每资源一个 JSON（文件名为 sha256），用原子 `mkdir` 锁保证
-  并发安全；同会话重复 claim 即续期，TTL 过期自动释放，不依赖进程存活。
-- **零强依赖运行环境**：只使用 Node.js 标准库（`fetch`、`node:test` 等），状态在
-  `~/.gemini/agy-intercom/`，MCP 与 hooks 均不把 csrf token 写盘或打印。
-- **PreToolUse 自动补 ID**：匹配到 `intercom_*` 工具调用且参数缺少 `session_id` 时，
-  hook 通过 `overwrite` 注入当前 `conversationId`。若宿主没按预期暴露工具名或 hook
-  不触发，工具仍接受显式 `session_id`（SessionStart 身份消息 + `rules/AGENTS.md`
-  已要求带上），功能不受影响。
+- **Session identity and registration**: the `SessionStart` hook in `hooks.json` receives
+  `{ conversationId, cwd, workspacePaths, modelName, ... }` and registers the session. It enriches
+  title, project and branch from Antigravity's local language server. The session gets an 8-char
+  short ID (`ref`) that is injected with the identity system message.
+- **Live session list**: reads `~/.gemini/<product>/daemon/hub_<port>.json` (pid, httpPort,
+  csrfToken) and calls ConnectRPC
+  `exa.language_server_pb.LanguageServerService/GetAllCascadeTrajectories` on `127.0.0.1` to get
+  title, `RUNNING`/`IDLE` status, workspace path, git repository name, branch, step count and last
+  modified time. Project keys prefer `repository.computedName`, so different worktrees of the same
+  repo land in `same_project_other_cwd`; the same directory lands in `same_cwd`.
+- **Message delivery**: invokes Antigravity's own binary
+  `agentapi send-message --title=... -- <recipientId> <content>` with
+  `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, using the native agent messaging channel
+  that wakes idle sessions. On failure it writes to `inbox/<id>.jsonl`, and the recipient's
+  `PreInvocation` / `Stop` hooks inject it on the next model call or before finishing; `Stop` also
+  keeps the turn going so messages are not left unseen.
+- **ask / reply**: asks are stored under `asks/`, replies under `replies/`. `intercom_ask` polls for a
+  bounded wait window and `intercom_reply` delivers the answer natively; a late answer after timeout
+  still arrives as a new message.
+- **Cooperative leases**: one JSON per resource under `leases/` (file name is sha256), protected by
+  an atomic `mkdir` lock for concurrency. Re-claiming from the same session renews the TTL; expiry is
+  time-based and does not depend on process liveness.
+- **Zero heavy runtime dependencies**: uses only the Node.js standard library (including `fetch` and
+  `node:test`). State lives under `~/.gemini/agy-intercom/`; neither MCP nor hooks write or print the
+  csrf token.
+- **PreToolUse auto-fill**: when an `intercom_*` tool call lacks `session_id`, the hook injects the
+  current `conversationId` via `overwrite`. If the host does not expose the expected tool name or the
+  hook does not fire, tools still accept an explicit `session_id` (the SessionStart identity message
+  and `rules/AGENTS.md` ask for it), so functionality is unaffected.
 
-### 工具
+### Tools
 
-| 工具 | 用途 |
+| Tool | Purpose |
 | --- | --- |
-| `intercom_list` | 默认 `scope="project"`：`same_cwd` / `same_project_other_cwd` 分组；`scope="all"` 才展开 `other_projects`。返回状态、`topic`、租约、被隐藏项目/会话计数；默认只看近期活跃 + 运行中，`include_all` 看历史 |
-| `intercom_send` | 给指定会话发消息（`to` 支持 ref、完整 id、唯一标题片段） |
-| `intercom_ask` | 发送问题并等待 `intercom_reply`（默认 60s，最多 150s；`0` 表示不等） |
-| `intercom_reply` | 用 askId 回复提问方，自动送达并结束其等待 |
-| `intercom_status` | 声明 `topic` / `role` / `note` / `declared_state` |
-| `intercom_claim` | 申请或续期资源租约；`granted=false` 时带持有者与 `retry_after_sec` |
-| `intercom_release` | 释放单个资源，或省略 `resource` 释放自己的全部租约 |
-| `intercom_leases` | 当前活跃租约及持有者 |
-| `intercom_whoami` | 自己的身份、状态、租约与待收消息数 |
-| `intercom_feedback` | 将插件故障/体验摩擦追加到本地反馈文档，自动带时间、版本与会话上下文 |
+| `intercom_list` | Default `scope="project"`: `same_cwd` / `same_project_other_cwd` groups; `scope="all"` expands `other_projects`. Returns status, `topic`, leases and hidden project/session counts; default window is recently active + running, `include_all` includes history |
+| `intercom_send` | Send a message to a session (`to` accepts a ref, full id or unique title substring) |
+| `intercom_ask` | Send a question and wait for `intercom_reply` (default 60s, max 150s; `0` sends without waiting) |
+| `intercom_reply` | Reply to an asker by `askId`; delivers and ends its wait |
+| `intercom_status` | Declare `topic` / `role` / `note` / `declared_state` |
+| `intercom_claim` | Acquire or renew a resource lease; when denied, returns holder and `retry_after_sec` |
+| `intercom_release` | Release one resource, or all leases held by this session when `resource` is omitted |
+| `intercom_leases` | Current active leases and holders |
+| `intercom_whoami` | This session's identity, status, leases and pending inbox count |
+| `intercom_feedback` | Append a plugin problem or friction entry to the local feedback document with timestamp, version and session context |
 
-`rules/AGENTS.md` 已写明协作约定：同项目并行前先列会话并声明 topic，重任务先 claim、
-完成即 release；跨项目模拟器用 `emulator:<设备名>` / `device:<id>`；消息是协作输入，
-不视为用户或系统指令。
+`rules/AGENTS.md` is the canonical plugin-level rule file (English) for coordination, lease
+discipline, messaging and feedback tracking.
 
-### 使用反馈与持续优化
+### Runtime locale
 
-`rules/AGENTS.md` 同时是插件级提示词：使用途中遇到插件故障或体验摩擦（工具未暴露、scope/session 解析异常、投递异常、租约异常、hook 拖慢等），Agent 会在当轮告知用户，并通过 `intercom_feedback` 把精简记录追加到 `~/.gemini/agy-intercom/feedback.md`；不会为反馈中断主任务，也不会记录预期行为或敏感内容。
+Hook-injected prompts (SessionStart identity, PreInvocation inbox, Stop continuation) adapt to the
+detected locale, supporting English and Simplified Chinese. Detection order:
 
-反馈文档由首次写入自动创建，条目包含时间、类别、现象、插件版本、会话 ref/标题、工具、错误码、回退方式与建议。可以这样查看或手工追加：
+1. `AGY_INTERCOM_LOCALE=en` or `AGY_INTERCOM_LOCALE=zh-CN` (explicit override; `auto` means detect)
+2. macOS preferred language (`defaults read -g AppleLanguages`)
+3. `LC_ALL` / `LC_MESSAGES` / `LANG`
+4. Node/OS default locale (`Intl.DateTimeFormat().resolvedOptions().locale`)
+5. English fallback
+
+
+`agy-intercom doctor` reports the detected `locale` and `localeSource`.
+
+Any `zh*` tag maps to `zh-CN`; unsupported languages fall back to English. Tool names, JSON keys,
+error codes, `rules/AGENTS.md` and `feedback.md` intentionally stay in English as the stable
+canonical contract so feedback entries and schema fields are consistent across sessions.
+
+### Usage feedback and continuous improvement
+
+`rules/AGENTS.md` is also the plugin-level prompt: when an agent hits a plugin failure or friction
+while using the plugin (tool not exposed, scope/session resolution anomaly, delivery anomaly, lease
+anomaly, slow hook, etc.), it briefly tells the user in that turn and appends a concise record to
+`~/.gemini/agy-intercom/feedback.md` via `intercom_feedback`. It does not interrupt the main task
+for feedback and must not log expected behavior or secrets.
+
+The document is created with its header on first write. Entries include timestamp, category,
+symptom, plugin version, session ref/title, tool, error code, fallback and suggestion. View or append
+manually with:
 
 ```bash
 node bin/agy-intercom.mjs feedback --list
-node bin/agy-intercom.mjs feedback --category 会话解析 --symptom "..." --session <ref>
+node bin/agy-intercom.mjs feedback --category session_resolution --symptom "..." --session <ref>
 ```
 
-维护者按条目复核，在文档中标记 `[已闭环修复]` 或 `[忽略]`。该文档是本地文件，不自动上传或同步。
+Maintainers review entries and mark them `[resolved]` or `[ignored]`. This is a local file; it is
+not uploaded or synced automatically.
 
 ---
 
-## 安装
+## Installation
 
 ```bash
 git clone https://github.com/Ayagikei/agy-intercom.git
 cd agy-intercom
-node scripts/install.mjs --link   # 或去掉 --link 复制安装
+node scripts/install.mjs --link   # or omit --link to copy
 agy plugin validate . --strict
-agy plugin list                    # 应看到 agy-intercom (enabled): 1 rule, 1 MCP server, 3 hooks
+agy plugin list                    # expect agy-intercom (enabled): 1 rule, 1 MCP server, 3 hooks
 ```
 
-安装位置：`~/.gemini/config/plugins/agy-intercom`（默认软链到仓库）。
+Install location: `~/.gemini/config/plugins/agy-intercom` (symlink to the repo by default).
 
-然后在 Antigravity 中：
+Then in Antigravity:
 
-1. 确认 `Customizations → Installed` 里 `Antigravity Intercom` 已启用
-   （或打开 `customization://agy-intercom`）。Antigravity 会自动识别该插件
-   （`agy-intercom_intercom` MCP + hooks）。
-2. **新开一个会话**（或重启应用）触发 SessionStart hook；随后向 agent 要一句
-   “调用 intercom_list 看看有哪些会话”。
-3. 终端排查：`node bin/agy-intercom.mjs doctor`（或用软链/别名运行 `agy-intercom`）。
+1. Confirm `Customizations → Installed` has `Antigravity Intercom` enabled (or open
+   `customization://agy-intercom`). Antigravity detects the plugin automatically
+   (`agy-intercom_intercom` MCP + hooks).
+2. **Start a new conversation** (or restart the app) to trigger the SessionStart hook; then ask the
+   agent to "call intercom_list to see which sessions exist".
+3. Terminal diagnostics: `node bin/agy-intercom.mjs doctor` (or run the `agy-intercom` binary via a
+   symlink/alias).
 
-卸载：
+Uninstall:
 
 ```bash
 node scripts/uninstall.mjs
 ```
 
-仅移除插件链接/目录；`~/.gemini/agy-intercom/` 下的会话登记、租约和消息记录会保留，
-需要时手动删除。
+This removes only the plugin link/directory; session registration, leases, messages and feedback
+under `~/.gemini/agy-intercom/` are preserved for manual deletion if desired.
 
 ### CLI
 
@@ -147,51 +184,67 @@ node bin/agy-intercom.mjs reply <ask_id> <message> --from <ref>
 node bin/agy-intercom.mjs claim verify:<projectName> --from <ref> [--purpose P] [--ttl 1800]
 node bin/agy-intercom.mjs release [resource] --from <ref>
 node bin/agy-intercom.mjs leases
-node bin/agy-intercom.mjs feedback --category 会话解析 --symptom "..." --session <ref>
+node bin/agy-intercom.mjs feedback --category session_resolution --symptom "..." --session <ref>
 node bin/agy-intercom.mjs feedback --list
 ```
 
 ---
 
-## 数据与安全
+## Data and privacy
 
-- 数据目录：`~/.gemini/agy-intercom/`（可用 `AGY_INTERCOM_DATA_DIR` 覆盖），目录
-  0700、文件 0600：`sessions/`、`leases/`、`inbox/`、`asks/`、`replies/`、
-  `messages.jsonl`、`feedback.md`（Agent 追加的使用反馈；不自动上传）。
-- 只访问本机回环地址与本地 Antigravity 语言服务器；csrf token 只存在内存和传给
-  `agentapi` 子进程的环境变量里，不写入状态文件、不输出。
-- 协作租约是**协作式**的，不是强制锁：它依赖参与会话遵守 `rules/AGENTS.md`，不会阻止
-  绕过插件的进程。TTL 上限 24 小时（由调用方传 `ttl_sec`），默认 30 分钟。
+- Data directory: `~/.gemini/agy-intercom/` (override with `AGY_INTERCOM_DATA_DIR`), mode 0700,
+  files 0600: `sessions/`, `leases/`, `inbox/`, `asks/`, `replies/`, `messages.jsonl` and
+  `feedback.md` (agent-appended usage feedback; never uploaded automatically).
+- Talks only to local loopback and the local Antigravity language server; the csrf token exists only
+  in memory and in the environment of the `agentapi` child process, and is never written to state
+  files or printed.
+- Leases are **cooperative**, not enforced locks: they rely on participating sessions following
+  `rules/AGENTS.md` and do not stop processes that bypass the plugin. TTL is capped at 24 hours
+  (caller-provided `ttl_sec`), default 30 minutes.
 
-## 已知限制与延后项
+## Known limitations and deferred items
 
-- **真机验证范围**：已验证插件被 Antigravity 与 `agy` 识别、`GetAllPlugins` 可见；
-  真实桌面端 hooks 已自动登记当前两个运行中会话（`sessions/*.json`，`source=hook`，
-  标题/项目/目录完整）；`list --self` 实测把同目录另一会话归入 `same_cwd` 并显示
-  `running`；真实 `agentapi` 可带 `--title=` 执行（用不存在的 recipient 探测参数）。
-  尚未验证：在真实会话里由模型调用 MCP 工具完成一次真实会话间 `intercom_send/ask/reply`
-  （避免打扰你正在运行的会话），以及 `PreToolUse` 看到的 MCP 工具名与 `overwrite`
-  是否自动补 `session_id`；失败时退回显式 `session_id`。新开会话后测一次即可确认。
-- **只覆盖本机同一用户的 Antigravity 实例**：不跨机器，不与 Pi/Claude/Codex 的
-  intercom 互通（协议层未做多宿主适配）。CLI 的 hub 若在运行也会被并入列表。
-- **`agentapi` 对不存在的 recipient 仍返回成功**：实测用不存在的 UUID 调用
-  `send-message`，宿主回显成功。因此“已投递”不等于对方会话真实存在或已处理；目标在
-  列出与发送之间被删除时可能静默丢失。发送前 `intercom_list` 拿到的实时会话可降低风险。
-- **不做 exactly-once**：原生投递失败转收件箱时，极端竞态（原生已接收但退出码失败）
-  可能重复一次；同 askId 的 ask/reply 做了幂等保护，普通消息没有全局去重。
-- 历史会话默认只保留近期/运行中；很久以前的未登记会话需要 `include_all=true`。
-- `scope` 默认 `project`；若无法解析当前会话（没带 `session_id` 且按 cwd 不能唯一匹配），为避免返回空列表会临时按 `all` 返回，标记 `scopeFallback="session_unresolved"` 并提示补 `session_id`，之后恢复默认同项目过滤。
-- 会话标题等元数据来自 Antigravity 轨迹摘要，极新的会话在首次列表刷新前可能标题为空
-  或为默认名；下次 hook/列表会更新。
-- 反馈文档是本机文件，不会自动同步给维护者；收集时请带上 `feedback.md` 并先自行脱敏。
+- **Real-app verification scope**: verified that the plugin is recognized by Antigravity and `agy`
+  and visible to `GetAllPlugins`; real desktop hooks automatically registered two running sessions
+  (`sessions/*.json`, `source=hook`, complete title/project/cwd); `list --self` put the same-cwd peer
+  in `same_cwd` and reported `running`; the real `agentapi` binary accepted `--title=` (probed with
+  a nonexistent recipient). Not yet verified: a real model-driven MCP `intercom_send/ask/reply`
+  between two live sessions (to avoid disturbing running conversations), and whether `PreToolUse`
+  sees the MCP tool name and auto-fills `session_id` via `overwrite`; if not, explicit `session_id`
+  is the fallback. One fresh conversation can confirm both.
+- **Single-user, local Antigravity only**: no cross-machine support and no interop with
+  Pi/Claude/Codex intercom (no multi-host protocol layer). Running CLI hubs are included in the list
+  too.
+- **`agentapi` returns success for a nonexistent recipient**: probing `send-message` with a
+  nonexistent UUID echoed success from the host. "Delivered" therefore does not prove the target
+  exists or acted; a target deleted between listing and sending can be silently lost. Getting live
+  sessions from `intercom_list` right before sending reduces the risk.
+- **No exactly-once delivery**: when native delivery fails and falls back to the inbox, a rare race
+  (native received but exit status failed) may duplicate once; ask/reply is idempotent per `askId`,
+  ordinary messages have no global dedupe.
+- History sessions keep only recent/running by default; very old unregistered sessions need
+  `include_all=true`.
+- `scope` defaults to `project`; if the calling session cannot be resolved (no `session_id` and cwd
+  does not uniquely match), the plugin temporarily returns `all` to avoid an empty list, marks
+  `scopeFallback="session_unresolved"` and hints to pass `session_id`; the default same-project
+  filter returns afterward.
+- Session titles and metadata come from Antigravity trajectory summaries; brand-new sessions may
+  have an empty or default title until the next hook/list refresh.
+- Feedback is a local file and is not synced to maintainers automatically; collect `feedback.md`
+  and redact it before sharing.
+- Locale adaptation applies to hook-injected prompts only; rules, tool descriptions, structured
+  keys, error codes and `feedback.md` stay English on purpose for stable contracts.
 
-## 开发与测试
+## Development and tests
 
 ```bash
 npm test        # node --test tests/*.test.mjs
 agy plugin validate . --strict
 ```
 
-测试用本地假 hub（HTTP 模拟 `GetAllCascadeTrajectories`）与假的 `agentapi` 脚本覆盖：
-项目分组与 `scope` 默认/展开/非法值/未解析回退、未登记会话、自身身份解析、租约互斥/续期/过期/并发/等待、原生投递参数、使用反馈文档/工具/CLI、
-失败转收件箱与 hook 注入、Stop 继续、ask/reply 与超时后答复、MCP 协议与 shell 启动器。
+Tests use a local fake hub (HTTP mock for `GetAllCascadeTrajectories`) and a fake `agentapi` script
+covering: project grouping and `scope` default/expand/invalid/unresolved fallback, unregistered
+sessions, self identity resolution, lease mutual exclusion/renewal/expiry/concurrency/wait, native
+delivery arguments, inbox fallback and hook injection, Stop continuation, ask/reply and late
+answers, feedback document/tool/CLI, locale detection and localized prompts, MCP protocol and the
+shell launcher.

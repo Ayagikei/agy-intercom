@@ -69,7 +69,7 @@ test('when native delivery fails the message is queued and injected by the recip
   const out = await handlePreInvocation({ conversationId: b, cwd: '/w/proj-b' }, fx.dataDir, { env: fx.env });
   assert.equal(out.injectSteps.length, 1);
   const injected = out.injectSteps[0].systemMessage.systemMessage;
-  assert.ok(injected.includes('你收到 1 条') || injected.includes('你有 1 条'));
+  assert.ok(injected.includes('You have 1 message from other sessions'));
   assert.ok(injected.includes('离线也要收到'));
   assert.ok(injected.includes(a.slice(0, 8)));
   assert.equal(peekInbox(fx.dataDir, b).length, 0);

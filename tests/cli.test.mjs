@@ -72,30 +72,30 @@ test('CLI feedback appends to feedback.md and --list prints the document', async
   const added = await runCli(
     [
       'feedback',
-      '--category', '租约协调',
-      '--symptom', '过期租约仍显示为持有中',
+      '--category', 'lease_coordination',
+      '--symptom', 'expired lease still shown as held',
       '--tool', 'intercom_leases',
       '--error-code', 'bad_scope',
-      '--fallback', '否',
-      '--suggestion', '核对 expiresAt 过滤',
+      '--fallback', 'no',
+      '--suggestion', 'check expiresAt filter',
       '--session', a.slice(0, 8)
     ],
     fx.env
   );
   assert.equal(added.status, 0, added.stderr);
-  assert.match(added.stdout, /已追加反馈/);
+  assert.match(added.stdout, /Feedback appended/);
   const file = `${fx.dataDir}/feedback.md`;
   const text = readFileSync(file, 'utf8');
-  assert.ok(text.includes('[租约协调] 过期租约仍显示为持有中'));
+  assert.ok(text.includes('[lease_coordination] expired lease still shown as held'));
   assert.ok(text.includes(`session=${a.slice(0, 8)}`));
   assert.ok(text.includes('tool=intercom_leases'));
-  assert.ok(text.includes('建议=核对 expiresAt 过滤'));
+  assert.ok(text.includes('suggestion=check expiresAt filter'));
 
   const listed = await runCli(['feedback', '--list'], fx.env);
   assert.equal(listed.status, 0, listed.stderr);
-  assert.ok(listed.stdout.includes('[租约协调] 过期租约仍显示为持有中'));
+  assert.ok(listed.stdout.includes('[lease_coordination] expired lease still shown as held'));
 
-  const bad = await runCli(['feedback', '--category', '其他'], fx.env);
+  const bad = await runCli(['feedback', '--category', 'other'], fx.env);
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /empty_symptom/);
 });

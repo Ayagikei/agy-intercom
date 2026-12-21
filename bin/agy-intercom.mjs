@@ -19,6 +19,7 @@ import { discoverHubs, listLiveConversations } from '../lib/hub.mjs';
 import { listSessions, readSession } from '../lib/store.mjs';
 import { VERSION, shortId } from '../lib/util.mjs';
 import { addFeedback, ensureFeedbackFile, feedbackFile } from '../lib/feedback.mjs';
+import { detectLocale } from '../lib/locale.mjs';
 
 const dir = dataDir();
 
@@ -202,7 +203,7 @@ async function main() {
       return;
     }
     const result = addFeedback(dir, {
-      category: flags.category || '未分类',
+      category: flags.category || 'uncategorized',
       symptom: flags.symptom || positional.join(' '),
       detail: flags.detail,
       tool: flags.tool,
@@ -217,16 +218,19 @@ async function main() {
       return;
     }
     if (flags.json) printJson(result);
-    else process.stdout.write(`已追加反馈：${result.file}\n${result.entry}\n`);
+    else process.stdout.write(`Feedback appended: ${result.file}\n${result.entry}\n`);
     return;
   }
   if (command === 'doctor') {
     const hubs = discoverHubs({ refresh: true });
     const live = await listLiveConversations({ refresh: true }).catch((err) => ({ conversations: [], errors: [{ hub: 'all', message: String(err?.message || err) }] }));
+    const localeInfo = detectLocale({ env });
     printJson({
       version: VERSION,
       node: process.version,
       dataDir: dir,
+      locale: localeInfo.locale,
+      localeSource: localeInfo.source,
       feedbackPath: feedbackFile(dir),
       feedbackExists: existsSync(feedbackFile(dir)),
       platform: process.platform,

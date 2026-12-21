@@ -107,6 +107,7 @@ exit 0
     AGY_INTERCOM_AGENTAPI_EXE: fakeExe,
     AGY_INTERCOM_TEST_LOG: logPath,
     AGY_INTERCOM_TEST_FAIL: agentapiFail ? '1' : '0',
+    AGY_INTERCOM_LOCALE: 'en',
     AGY_INTERCOM_SESSION_ID: '',
     PWD: '/'
   };

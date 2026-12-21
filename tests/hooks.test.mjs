@@ -111,12 +111,12 @@ test('Stop marks the session idle and continues when messages are pending', asyn
     conversations: [convSpec({ id, title: '停止测试', cwd: '/w/proj-a', projectKey: 'org/proj-a' })]
   });
   await handleSessionStart({ conversationId: id, cwd: '/w/proj-a' }, fx.dataDir, { env: fx.env });
-  const stopped = handleStop({ conversationId: id }, fx.dataDir);
+  const stopped = handleStop({ conversationId: id }, fx.dataDir, { env: fx.env });
   assert.deepEqual(stopped, {});
   assert.equal(readSession(fx.dataDir, id).statusHint, 'idle');
 
   enqueueInbox(fx.dataDir, id, { id: 'm2', kind: 'message', from: uuid(8), fromShort: '0008aaaa', body: '稍后处理', createdAt: new Date().toISOString() });
-  const cont = handleStop({ conversationId: id }, fx.dataDir);
+  const cont = handleStop({ conversationId: id }, fx.dataDir, { env: fx.env });
   assert.equal(cont.decision, 'continue');
   assert.ok(cont.reason.includes('稍后处理'));
 });
@@ -142,7 +142,7 @@ test('runHookCommand writes strict JSON to stdout for valid stdin', async () => 
 });
 
 test('identityMessage tolerates missing title/cwd', () => {
-  const text = identityMessage({ id: uuid(6), title: '', cwd: '', projectName: '' });
-  assert.ok(text.includes('未命名会话'));
+  const text = identityMessage({ id: uuid(6), title: '', cwd: '', projectName: '' }, { env: { AGY_INTERCOM_LOCALE: 'en' } });
+  assert.ok(text.includes('Untitled session'));
   assert.ok(text.includes(uuid(6).slice(0, 8)));
 });

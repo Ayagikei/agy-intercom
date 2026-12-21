@@ -122,36 +122,36 @@ test('tools/call intercom_feedback appends tracked entries with session context'
     'agy-intercom_intercom_feedback',
     {
       session_id: id.slice(0, 8),
-      category: '会话解析',
-      symptom: 'scope 默认视图把同项目会话也隐藏了',
-      detail: '第一步：intercom_list\n第二步：检查 counts',
+      category: 'session_resolution',
+      symptom: 'default scope hides same-project sessions',
+      detail: 'step 1: intercom_list\nstep 2: inspect counts',
       tool: 'intercom_list',
       error_code: 'bad_scope',
-      fallback: '否',
-      suggestion: '检查 projectKey 比较'
+      fallback: 'no',
+      suggestion: 'check projectKey comparison'
     },
     opts
   );
   assert.equal(res.ok, true);
   assert.equal(res.file, join(fx.dataDir, 'feedback.md'));
   const text = readFileSync(res.file, 'utf8');
-  assert.match(text, /^# agy-intercom 使用反馈/);
-  assert.ok(text.includes('[会话解析] scope 默认视图把同项目会话也隐藏了'));
+  assert.match(text, /^# agy-intercom usage feedback/);
+  assert.ok(text.includes('[session_resolution] default scope hides same-project sessions'));
   assert.ok(text.includes('plugin=0.1.0'));
   assert.ok(text.includes(`session=${id.slice(0, 8)} "甲会话"`));
   assert.ok(text.includes('tool=intercom_list'));
   assert.ok(text.includes('error=bad_scope'));
-  assert.ok(text.includes('建议=检查 projectKey 比较'));
-  assert.ok(text.includes('    第一步：intercom_list\n    第二步：检查 counts'));
+  assert.ok(text.includes('suggestion=check projectKey comparison'));
+  assert.ok(text.includes('    step 1: intercom_list\n    step 2: inspect counts'));
 
-  const second = await callTool('intercom_feedback', { category: '其他', symptom: '第二条反馈' }, opts);
+  const second = await callTool('intercom_feedback', { category: 'other', symptom: 'second feedback' }, opts);
   assert.equal(second.ok, true);
   const after = readFileSync(res.file, 'utf8');
-  assert.equal((after.match(/# agy-intercom 使用反馈/g) || []).length, 1);
-  assert.ok(after.includes('scope 默认视图把同项目会话也隐藏了'));
-  assert.ok(after.includes('第二条反馈'));
+  assert.equal((after.match(/# agy-intercom usage feedback/g) || []).length, 1);
+  assert.ok(after.includes('default scope hides same-project sessions'));
+  assert.ok(after.includes('second feedback'));
 
-  const empty = await callTool('intercom_feedback', { category: '其他', symptom: '   ' }, opts);
+  const empty = await callTool('intercom_feedback', { category: 'other', symptom: '   ' }, opts);
   assert.equal(empty.error.code, 'empty_symptom');
 });
 
