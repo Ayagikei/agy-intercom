@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const linkMode = process.argv.includes('--link');
 const target = join(homedir(), '.gemini', 'config', 'plugins', 'agy-intercom');
-const copyItems = ['plugin.json', 'mcp_config.json', 'hooks.json', 'rules', 'bin', 'lib', 'assets', 'README.md'];
+const copyItems = ['plugin.json', 'mcp_config.json', 'hooks.json', 'rules', 'bin', 'lib', 'assets', 'LICENSE', 'README.md'];
 
 function fail(message) {
   process.stderr.write(`agy-intercom install: ${message}\n`);

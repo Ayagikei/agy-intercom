@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "Session intercom and cooperative resource leases for Google Antigravity — MCP tools, hooks and CLI",
   "type": "module",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "engines": {
     "node": ">=22.0.0"
   },

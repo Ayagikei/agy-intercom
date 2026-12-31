@@ -306,3 +306,7 @@ mutual exclusion/renewal/expiry/concurrency/wait, native delivery arguments, inb
 injection, Stop continuation, ask/reply and late answers, feedback document/tool/CLI, locale
 detection and localized prompts, Pi peer listing/scope, AGY→Pi send/ask/reply correlation, Pi→AGY
 wake eligibility/inbox fallback/bridge registration, MCP protocol and the shell launcher.
+
+## License
+
+[MIT + NO CLAUDE (MITNC-1.0)](LICENSE) is a source-available license, not standard MIT. It excludes Anthropic and the other parties defined in Section 2(a). Under Section 2(c), independent users may choose their own tools for their own non-Anthropic purposes.

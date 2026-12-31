@@ -262,3 +262,7 @@ pi-intercom broker / Unix socket 覆盖：项目分组与 `scope` 默认/展开/
 失败转收件箱与 hook 注入、Stop 继续、ask/reply 与超时后答复、Locale 检测与多语言提示、
 Pi 会话列表/scope、AGY→Pi 发送/提问/回复关联、Pi→AGY 唤醒资格/收件箱回退/桥接登记、MCP 协议与
 shell 启动器。
+
+## 许可证
+
+[MIT + NO CLAUDE（MITNC-1.0）](LICENSE) 是源码可见许可，不是标准 MIT。它排除 Anthropic 及第 2(a) 条定义的相关方。根据第 2(c) 条，独立用户为自身而非 Anthropic 的目的使用本项目时，可以自行选择工具。
