@@ -65,6 +65,23 @@ test('CLI list hides other projects by default and expands them with --all-proje
   assert.match(bad.stderr, /bad_scope/);
 });
 
+test('CLI fractional hours and history do not enable implicit wake', async t => {
+  const a = uuid(1), b = uuid(2);
+  const fx = await createFixture(t, { conversations: [
+    convSpec({ id: a, title: 'sender', cwd: '/demo', status: 'RUNNING' }),
+    convSpec({ id: b, title: 'old', cwd: '/demo', lastModified: new Date(Date.now() - 600_000).toISOString() })
+  ] });
+  for (const [window, count] of [['0', 0], ['0.1', 0], ['0.25', 1]]) {
+    const result = await runCli(['list', '--self', a, '--recent-hours', window, '--json'], fx.env);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).counts.peers, count);
+  }
+  const result = await runCli(['send', b, 'hello', '--from', a], fx.env);
+  assert.equal(result.status, 1);
+  assert.equal(JSON.parse(result.stdout).error.code, 'wake_confirmation_required');
+  assert.equal(fx.readLog(), '');
+});
+
 test('CLI feedback appends to feedback.md and --list prints the document', async (t) => {
   const a = uuid(1);
   const fx = await createFixture(t, { conversations: [] });

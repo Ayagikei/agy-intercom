@@ -75,7 +75,7 @@ test('unregistered live conversations appear as intercom:false; old ones need in
   const fx = await createFixture(t, {
     conversations: [
       convSpec({ id: selfId, title: '自己', cwd: '/w/proj-a', projectKey: 'org/proj-a', status: 'RUNNING', lastModified: '2026-12-19T12:00:00Z' }),
-      convSpec({ id: recentId, title: '最近但没装 hook', cwd: '/w/proj-b', projectKey: 'org/proj-b', status: 'IDLE', lastModified: '2099-01-01T00:00:00Z' }),
+      convSpec({ id: recentId, title: '最近但没装 hook', cwd: '/w/proj-b', projectKey: 'org/proj-b', status: 'IDLE', lastModified: new Date().toISOString() }),
       convSpec({ id: oldId, title: '很久以前', cwd: '/w/proj-c', projectKey: 'org/proj-c', status: 'IDLE', lastModified: '2020-01-01T00:00:00Z' })
     ]
   });

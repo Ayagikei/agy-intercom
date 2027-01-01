@@ -33,7 +33,10 @@ function toSummary(conv) {
     annotations: { title: conv.title },
     status: `CASCADE_RUN_STATUS_${conv.status}`,
     workspaces: [ws],
-    trajectoryMetadata: { workspaces: [ws] },
+    trajectoryMetadata: { workspaces: [ws], nestingDepth: conv.depth, parentConversationId: conv.parent },
+    notFullyIdle: conv.notFullyIdle,
+    backgroundTaskCount: conv.tasks,
+    killed: conv.killed,
     stepCount: conv.steps,
     lastModifiedTime: conv.lastModified,
     createdTime: '2026-12-19T09:00:00.000000Z'

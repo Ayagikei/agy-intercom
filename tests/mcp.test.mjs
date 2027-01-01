@@ -29,6 +29,7 @@ test('MCP initialize and tools/list advertise the intercom toolset', async () =>
     'intercom_reply',
     'intercom_send',
     'intercom_status',
+    'intercom_wake',
     'intercom_whoami'
   ]);
   for (const tool of TOOLS) {
@@ -186,5 +187,6 @@ test('MCP server runs over stdio through the shell launcher', async (t) => {
   assert.equal(lines[0].id, 1);
   assert.equal(lines[0].result.serverInfo.name, 'agy-intercom');
   assert.equal(lines[1].id, 2);
-  assert.equal(lines[1].result.tools.length, 10);
+  assert.equal(lines[1].result.tools.length, 11);
+  assert.ok(lines[1].result.tools.some(tool => tool.name === 'intercom_wake'));
 });

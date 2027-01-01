@@ -75,7 +75,7 @@ test('AGY can send to and ask Pi peers, with name fallback and reply correlation
     ]
   });
   const broker = await createFakePiBroker(t);
-  const peer = await broker.connectPeer({ id: peerId, name: 'pi-worker', cwd: '/w/proj-a' });
+  const peer = await broker.connectPeer({ id: peerId, name: 'pi-worker', status: 'thinking', cwd: '/w/proj-a' });
   const env = piEnv(fx, broker);
   await registerFromHook(fx.dataDir, { conversationId: selfId, cwd: '/w/proj-a' }, { env });
   const received = [];
@@ -266,7 +266,7 @@ test('Pi ask reaches AGY inbox, and intercom_reply resolves it back to Pi', asyn
     ]
   });
   const broker = await createFakePiBroker(t);
-  const peer = await broker.connectPeer({ id: peerId, name: 'pi-asker', cwd: '/w/proj-a' });
+  const peer = await broker.connectPeer({ id: peerId, name: 'pi-asker', status: 'tool:intercom', cwd: '/w/proj-a' });
   const env = piEnv(fx, broker);
   await registerFromHook(fx.dataDir, { conversationId: selfId, cwd: '/w/proj-a' }, { env });
   const staleStop = new Date(Date.now() - 120_000).toISOString();
@@ -350,6 +350,11 @@ test('bridge runtime registers only active/recent AGY sessions and wakes them fr
   const stoppedAt = Date.now() - 120_000;
   fx.state.conversations.find((c) => c.id === selfId).status = 'IDLE';
   touchSession(fx.dataDir, selfId, { statusHint: 'idle', lastStopAt: new Date(stoppedAt).toISOString() }, { now: stoppedAt });
+  // A message can race the next bridge poll. The previous RUNNING snapshot cannot authorize wake.
+  const raced = await peer.send(`agy:${selfId}`, { text: 'after stop', expectsReply: false });
+  assert.equal(raced.ok, true);
+  await waitFor(() => peekInbox(fx.dataDir, selfId).some(m => m.body === 'after stop'));
+  assert.ok(!fx.readLog().includes('after stop'));
   const afterStop = await runtime.syncOnce(Date.now());
   assert.equal(afterStop.eligible, 0);
   assert.equal(afterStop.connections, 0);

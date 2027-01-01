@@ -26,10 +26,8 @@ Zero third-party dependencies. Requires Node.js >= 22.
   default so a crashed session cannot hold a resource forever. Use
   `intercom_list({ scope: "all" })` (CLI `--all-projects`) when you need to see sessions in other
   projects; lease views are always global.
-- **Direct session messaging**: `intercom_send` delivers a message into another session and wakes an
-  idle peer through Antigravity's native channel. `intercom_ask` / `intercom_reply` add correlated
-  question/answer with an `askId`; when native wake is unavailable, messages are queued in the
-  recipient's hook inbox and injected on its next model call.
+- **Direct session messaging**: ordinary messages do not wake history. A separate
+  `intercom_wake` requires a full ID and local human approval for each message.
 - **Session status and titles**: titles, running/idle status, project, cwd, branch, step count,
   declared `topic` / `role` / `note` and held leases come from Antigravity's live data plus the
   plugin's registration.
@@ -42,6 +40,26 @@ Zero third-party dependencies. Requires Node.js >= 22.
   can be woken natively. Stale idle sessions get inbox delivery without a wake.
 
 ---
+
+## Who receives a notification?
+
+Use `intercom_list({ scope: "all", recent_hours: 0 })` for active peers across projects.
+By default the list includes active work, background waits and peers seen in the last 60 seconds.
+A number such as `0.25` or `24` shows active work plus connected peers seen in the last 15 minutes
+or day. `include_all: true` overrides the time filter and includes offline records and known workers.
+Prefer verified lease holders; never broadcast to a parent and its workers.
+
+Check `delivery`. Running AGY sessions, fresh working hooks (15 seconds), and sessions stopped
+within 60 seconds allow native delivery. A background wait (`notFullyIdle` plus a task count)
+with a registered hook gets `inbox` only. Idle Pi peers require confirmation even after a presence
+update. Known AGY children and Pi workers (including live agy-pi-bridge session locks) are not
+messaging targets. There is no automatic forwarding to a parent. Native or broker acceptance is
+not a read receipt; report queued and failed targets separately.
+
+Only when the user explicitly requests a wake, call `intercom_wake({ to: "<full-id>", message: "..." })`
+(prefix Pi IDs with `pi:`). macOS asks for confirmation with the ID, title and a message preview;
+cancel is the default. Other platforms require an interactive CLI and retyping the ID. No approval,
+no send. Resuming expired context may cost many tokens. Never retry a normal refusal with wake automatically.
 
 ## Existing options
 
@@ -75,12 +93,11 @@ An Antigravity plugin is `plugin.json` + `mcp_config.json` + `hooks.json` + `rul
 - **Message delivery**: invokes Antigravity's own binary
   `agentapi send-message --title=... -- <recipientId> <content>` with
   `ANTIGRAVITY_LS_ADDRESS` and `ANTIGRAVITY_CSRF_TOKEN`, using the native agent messaging channel
-  that wakes idle sessions. On failure it writes to `inbox/<id>.jsonl`, and the recipient's
+  only for eligible or explicitly approved recipients. On failure it writes to `inbox/<id>.jsonl`, and the recipient's
   `PreInvocation` / `Stop` hooks inject it on the next model call or before finishing; `Stop` also
   keeps the turn going so messages are not left unseen.
 - **ask / reply**: asks are stored under `asks/`, replies under `replies/`. `intercom_ask` polls for a
-  bounded wait window and `intercom_reply` delivers the answer natively; a late answer after timeout
-  still arrives as a new message.
+  bounded wait window. Late replies to dormant AGY sessions go to the hook inbox without waking them.
 - **Cooperative leases**: one JSON per resource under `leases/` (file name is sha256), protected by
   an atomic `mkdir` lock for concurrency. Re-claiming from the same session renews the TTL; expiry is
   time-based and does not depend on process liveness.
@@ -96,10 +113,11 @@ An Antigravity plugin is `plugin.json` + `mcp_config.json` + `hooks.json` + `rul
 
 | Tool | Purpose |
 | --- | --- |
-| `intercom_list` | Default `scope="project"`: `same_cwd` / `same_project_other_cwd` groups; `scope="all"` expands `other_projects`. Returns status, `topic`, leases and hidden project/session counts plus reachable Pi peers (`runtime: "pi"`, ref `pi:<short-id>`); default window is recently active + running, `include_all` includes history |
+| `intercom_list` | Same project by default; `scope="all"` expands other projects. Filter by `recent_hours`, or inspect history with `include_all`. Global leases remain visible. |
+| `intercom_wake` | Explicit one-message wake with full ID and human confirmation. No automatic retry. |
 | `intercom_send` | Send a message to an AGY session (ref, full id, unique title) or a Pi peer (`pi:<ref|name>`, or a unique bare Pi name when no AGY target matches) |
 | `intercom_ask` | Send a question and wait for `intercom_reply` (default 60s, max 150s; `0` sends without waiting). Pi asks wait on their broker connection and close if they time out |
-| `intercom_reply` | Reply to an asker by `askId`; delivers to AGY natively or through the Pi broker and ends the wait |
+| `intercom_reply` | Reply by `askId` through AGY, the hook inbox or Pi, without waking history |
 | `intercom_status` | Declare `topic` / `role` / `note` / `declared_state` |
 | `intercom_claim` | Acquire or renew a resource lease; when denied, returns holder and `retry_after_sec` |
 | `intercom_release` | Release one resource, or all leases held by this session when `resource` is omitted |
@@ -140,7 +158,7 @@ Environment variables:
 | --- | --- | --- |
 | `AGY_INTERCOM_PI` | `on` | Set `off` / `0` / `false` to disable the Pi adapter entirely |
 | `AGY_INTERCOM_PI_BROKER_SOCKET` | auto | Override the Pi broker socket path (useful for tests or custom setups) |
-| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | How long after Stop an idle AGY session may still be woken from Pi; `0` = active sessions only |
+| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | Up to 60 seconds: how long after Stop an idle AGY session may still be woken from Pi; `0` = active sessions only |
 | `AGY_INTERCOM_PI_AUTOSTART` | `on` | Whether hooks may auto-spawn the bridge daemon; `off` requires manual lifecycle |
 | `AGY_INTERCOM_PI_POLL_MS` | `2000` | Bridge eligibility/presence poll interval (minimum 100) |
 
@@ -219,7 +237,8 @@ under `~/.gemini/agy-intercom/` are preserved for manual deletion if desired.
 
 ```bash
 node bin/agy-intercom.mjs doctor
-node bin/agy-intercom.mjs list [--self <ref>] [--scope project|all] [--all-projects] [--all] [--json]
+node bin/agy-intercom.mjs list [--self <ref>] [--scope project|all] [--all-projects] [--recent-hours <hours> | --all] [--json]
+node bin/agy-intercom.mjs wake <full-id> <message> --from <ref>
 node bin/agy-intercom.mjs whoami <ref>
 node bin/agy-intercom.mjs status --from <ref> --topic "..." --role implement
 node bin/agy-intercom.mjs send <to> <message> --from <ref>
@@ -279,8 +298,7 @@ node bin/agy-intercom.mjs feedback --list
 - **No exactly-once delivery**: when native delivery fails and falls back to the inbox, a rare race
   (native received but exit status failed) may duplicate once; ask/reply is idempotent per `askId`,
   ordinary messages have no global dedupe.
-- History sessions keep only recent/running by default; very old unregistered sessions need
-  `include_all=true`.
+- History discovery does not imply wake permission. Only Hub-addressable AGY sessions and connected Pi peers can be contacted.
 - `scope` defaults to `project`; if the calling session cannot be resolved (no `session_id` and cwd
   does not uniquely match), the plugin temporarily returns `all` to avoid an empty list, marks
   `scopeFallback="session_unresolved"` and hints to pass `session_id`; the default same-project

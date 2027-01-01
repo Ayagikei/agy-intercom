@@ -13,6 +13,7 @@ import {
   replyToAsk,
   sendToPeer,
   setMyStatus,
+  wakePeer,
   whoAmI
 } from '../lib/service.mjs';
 import { discoverHubs, listLiveConversations } from '../lib/hub.mjs';
@@ -57,6 +58,8 @@ function sessionLine(s, prefix = '') {
   const flags = [
     s.self ? 'self' : '',
     s.status || '',
+    s.delivery ? 'delivery=' + s.delivery : '',
+    s.delivery === 'confirmation_required' || s.delivery === 'inbox' ? 'id=' + (s.runtime === 'pi' ? 'pi:' : '') + s.id : '',
     s.intercom ? 'intercom' : 'no-hook',
     s.topic ? `topic=${s.topic}` : '',
     s.role ? `role=${s.role}` : '',
@@ -114,10 +117,11 @@ async function main() {
     return;
   }
   if (command === 'list' || command === 'sessions') {
+    const hours = flags['recent-hours'];
     const result = await listSessionsView(dir, {
       sessionId: String(flags.self || flags.session || env.AGY_INTERCOM_SESSION_ID || ''),
       includeAll: Boolean(flags.all),
-      recentHours: flags['recent-hours'],
+      recentHours: hours === undefined ? undefined : Number(typeof hours === 'string' && hours.trim() || NaN),
       scope: flags['all-projects'] ? 'all' : flags.scope,
       env
     });
@@ -134,24 +138,30 @@ async function main() {
     printJson(await whoAmI(dir, { sessionId: String(flags.self || positional[0] || env.AGY_INTERCOM_SESSION_ID || ''), env }));
     return;
   }
-  if (command === 'send') {
+  if (command === 'send' || command === 'wake') {
     const from = String(flags.from || flags.self || env.AGY_INTERCOM_SESSION_ID || '');
     const [to, ...msgParts] = positional;
     const message = flags.message || msgParts.join(' ');
-    printJson(await sendToPeer(dir, { fromSessionId: from, to, message, env }));
+    const result = await (command === 'wake' ? wakePeer : sendToPeer)(dir, { fromSessionId: from, to, message, env });
+    printJson(result);
+    if (!result.ok) process.exitCode = 1;
     return;
   }
   if (command === 'ask') {
     const from = String(flags.from || flags.self || env.AGY_INTERCOM_SESSION_ID || '');
     const [to, ...qParts] = positional;
     const question = flags.question || qParts.join(' ');
-    printJson(await askPeer(dir, { fromSessionId: from, to, question, timeoutSec: flags.timeout || 0, env }));
+    const result = await askPeer(dir, { fromSessionId: from, to, question, timeoutSec: flags.timeout || 0, env });
+    printJson(result);
+    if (!result.ok) process.exitCode = 1;
     return;
   }
   if (command === 'reply') {
     const from = String(flags.from || flags.self || env.AGY_INTERCOM_SESSION_ID || '');
     const [askId, ...msgParts] = positional;
-    printJson(await replyToAsk(dir, { fromSessionId: from, askId, message: flags.message || msgParts.join(' '), env }));
+    const result = await replyToAsk(dir, { fromSessionId: from, askId, message: flags.message || msgParts.join(' '), env });
+    printJson(result);
+    if (!result.ok) process.exitCode = 1;
     return;
   }
   if (command === 'status') {
@@ -275,10 +285,11 @@ async function main() {
       'Usage:',
       '  agy-intercom mcp                              (launched by Antigravity)',
       '  agy-intercom hook <event>                     (launched by hooks.json)',
-      '  agy-intercom list [--self <ref>] [--scope project|all] [--all-projects] [--all] [--json]',
+      '  agy-intercom list [--self <ref>] [--scope project|all] [--all-projects] [--recent-hours <hours> | --all] [--json]',
       '  agy-intercom whoami [ref]',
       '  agy-intercom status --from <ref> [--topic T] [--role R] [--note N] [--state S]',
       '  agy-intercom send <to> <message> --from <ref>',
+      '  agy-intercom wake <full-id> <message> --from <ref> (requires human confirmation)',
       '  agy-intercom ask <to> <question> --from <ref> [--timeout 60]',
       '  agy-intercom reply <ask_id> <message> --from <ref>',
       '  agy-intercom claim <resource> --from <ref> [--purpose P] [--ttl 1800] [--wait 0]',

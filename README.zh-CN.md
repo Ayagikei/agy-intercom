@@ -21,7 +21,7 @@ Antigravity 会话自动发现彼此。默认只看同项目（同目录 / 同�
 - **跨项目协调设备**：用 `intercom_claim("emulator:<设备名>")`、`"device:<id>"` 约定
   模拟器或真机占用，默认 30 分钟自动过期，防止崩溃的会话永久占坑。需要查看其他项目的
   会话时显式 `intercom_list({ scope: "all" })`（CLI `--all-projects`）；租约列表始终全局。
-- **直接会话通信**：`intercom_send` 把消息送进对方会话；空闲会话会被原生唤醒。
+- **直接会话通信**：普通通知不会唤醒历史会话。需要恢复旧会话时，单独调用 `intercom_wake`，由用户逐次确认。
   `intercom_ask` / `intercom_reply` 支持带 askId 的问答；原生通道不可用时消息进入
   对方 hook 收件箱，在下一次模型调用时注入。
 - **查看会话状态与标题**：标题、运行/空闲状态、项目、目录、分支、步数、声明的
@@ -34,6 +34,25 @@ Antigravity 会话自动发现彼此。默认只看同项目（同目录 / 同�
   默认 60 秒，`0` 表示仅活跃）的 AGY 会话做原生唤醒；更早的空闲会话只进 hook 收件箱，不唤醒。
 
 ---
+
+## 通知应该发给谁？
+
+跨项目只看活跃会话，用 `intercom_list({ scope: "all", recent_hours: 0 })`。
+省略时间时，默认展示正在工作、等待后台任务或最近 60 秒有活动的会话。
+`recent_hours: 0.25` 或 `24` 展示活跃会话，加上最近 15 分钟或一天内出现的在线会话。
+`include_all: true` 覆盖时间筛选，包含离线记录和已识别的执行会话。
+协调模拟器时优先找实际租约持有者，不按目录猜主会话，也不向主会话和执行会话重复发送。
+
+看列表里的 `delivery` 判断能否通知。AGY 正在运行、刚触发工作 hook（15 秒内）或刚停止（60 秒内）
+可以原生投递。若 AGY 同时报告 `notFullyIdle` 和后台任务数大于零，且已登记 hook，普通消息只进
+收件箱（`inbox`），等下一轮处理。空闲 Pi 即使刚更新在线状态也要确认。已识别的 AGY 子会话、
+Pi 执行会话（包括持有 agy-pi-bridge 会话锁的任务）不接收协调消息，也不会自动转给主会话。
+原生接口或 broker 受理不等于对方已读；应分别说明排队、失败和实际回复情况。
+
+只有用户明确要求恢复某个会话时，才调用 `intercom_wake({ to: "<完整ID>", message: "..." })`
+（Pi 的完整 ID 前加 `pi:`）。macOS 弹窗显示目标 ID、标题和消息预览，默认取消；
+其他平台需在交互式命令行重新输入完整 ID。每次单独确认，无法确认则不发送。
+旧会话缓存可能已失效，恢复上下文会消耗较多 token，普通通知失败后不要自动改用唤醒。
 
 ## 现成方案调研
 
@@ -67,10 +86,10 @@ Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/A
 - **消息投递**：调用 Antigravity 自带二进制
   `agentapi send-message --title=... -- <recipientId> <content>`（环境变量
   `ANTIGRAVITY_LS_ADDRESS` 与 `ANTIGRAVITY_CSRF_TOKEN`），走桌面端原生的代理间通道，
-  会唤醒空闲会话。失败时写入 `inbox/<id>.jsonl`，由对方 `PreInvocation` / `Stop` hook
+  仅对允许原生投递或经用户确认的会话调用。失败时写入 `inbox/<id>.jsonl`，由对方 `PreInvocation` / `Stop` hook
   在下一次模型调用或收尾前注入；`Stop` 还会让收到消息的会话继续一轮，避免消息被晾着。
 - **ask / reply**：ask 记录在 `asks/`，回复写入 `replies/`，`intercom_ask` 在限定时间内
-  轮询等待，`intercom_reply` 同时原生投递答复；超时后答复仍会作为新消息送达。
+  轮询等待。迟到的答复写入已休眠 AGY 会话的收件箱，不唤醒它。
 - **协作租约**：`leases/` 下每资源一个 JSON（文件名为 sha256），用原子 `mkdir` 锁保证
   并发安全；同会话重复 claim 即续期，TTL 过期自动释放，不依赖进程存活。
 - **零强依赖运行环境**：只使用 Node.js 标准库（`fetch`、`node:test` 等），状态在
@@ -84,10 +103,11 @@ Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/A
 
 | 工具 | 用途 |
 | --- | --- |
-| `intercom_list` | 默认 `scope="project"`：`same_cwd` / `same_project_other_cwd` 分组；`scope="all"` 才展开 `other_projects`。返回状态、`topic`、租约、被隐藏项目/会话计数，以及可达的 Pi 会话（`runtime: "pi"`，ref `pi:<短ID>`）；默认只看近期活跃 + 运行中，`include_all` 看历史 |
+| `intercom_list` | 默认同项目，`scope="all"` 展开其他项目；`recent_hours` 指定时间范围，`include_all` 查看历史。租约始终全局可见 |
+| `intercom_wake` | 用完整 ID 指定要恢复的会话，用户确认后发送一条消息 |
 | `intercom_send` | 给 AGY 会话（ref、完整 id、唯一标题）或 Pi 会话（`pi:<ref|name>`；无 AGY 命中时也可用唯一 Pi 名称）发消息 |
 | `intercom_ask` | 发送问题并等待 `intercom_reply`（默认 60s，最多 150s；`0` 表示不等）。Pi ask 绑定连接等待，超时即关闭 |
-| `intercom_reply` | 用 askId 回复提问方，按来源走 AGY 原生或 Pi broker 送达并结束其等待 |
+| `intercom_reply` | 用 askId 回复，按状态走 AGY 原生、收件箱或 Pi broker，不唤醒历史会话 |
 | `intercom_status` | 声明 `topic` / `role` / `note` / `declared_state` |
 | `intercom_claim` | 申请或续期资源租约；`granted=false` 时带持有者与 `retry_after_sec` |
 | `intercom_release` | 释放单个资源，或省略 `resource` 释放自己的全部租约 |
@@ -125,7 +145,7 @@ Antigravity 插件 = `plugin.json` + `mcp_config.json` + `hooks.json` + `rules/A
 | --- | --- | --- |
 | `AGY_INTERCOM_PI` | `on` | 设为 `off` / `0` / `false` 关闭 Pi 适配 |
 | `AGY_INTERCOM_PI_BROKER_SOCKET` | 自动 | 覆盖 Pi broker socket 路径（测试或自定义环境用） |
-| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | Stop 之后仍允许被 Pi 原生唤醒的窗口；`0` 表示只允许活跃会话 |
+| `AGY_INTERCOM_PI_WAKE_WINDOW_SEC` | `60` | Stop 之后仍允许被 Pi 原生唤醒的窗口，最多 60 秒；`0` 表示只允许活跃会话 |
 | `AGY_INTERCOM_PI_AUTOSTART` | `on` | hooks 是否可自动拉起桥接进程；`off` 时需手工管理 |
 | `AGY_INTERCOM_PI_POLL_MS` | `2000` | 桥接检查活跃状态/同步 presence 的轮询间隔（最小 100） |
 
@@ -193,7 +213,8 @@ node scripts/uninstall.mjs
 
 ```bash
 node bin/agy-intercom.mjs doctor
-node bin/agy-intercom.mjs list [--self <ref>] [--scope project|all] [--all-projects] [--all] [--json]
+node bin/agy-intercom.mjs list [--self <ref>] [--scope project|all] [--all-projects] [--recent-hours <小时> | --all] [--json]
+node bin/agy-intercom.mjs wake <完整ID> <消息> --from <ref>
 node bin/agy-intercom.mjs whoami <ref>
 node bin/agy-intercom.mjs status --from <ref> --topic "..." --role implement
 node bin/agy-intercom.mjs send <to> <message> --from <ref>
@@ -243,7 +264,7 @@ node bin/agy-intercom.mjs feedback --list
   列出与发送之间被删除时可能静默丢失。发送前 `intercom_list` 拿到的实时会话可降低风险。
 - **不做 exactly-once**：原生投递失败转收件箱时，极端竞态（原生已接收但退出码失败）
   可能重复一次；同 askId 的 ask/reply 做了幂等保护，普通消息没有全局去重。
-- 历史会话默认只保留近期/运行中；很久以前的未登记会话需要 `include_all=true`。
+- 查询范围不影响唤醒权限。AGY 必须仍能从 Hub 找到目标，Pi 必须仍连接 broker。
 - `scope` 默认 `project`；若无法解析当前会话（没带 `session_id` 且按 cwd 不能唯一匹配），为避免返回空列表会临时按 `all` 返回，标记 `scopeFallback="session_unresolved"` 并提示补 `session_id`，之后恢复默认同项目过滤。
 - 会话标题等元数据来自 Antigravity 轨迹摘要，极新的会话在首次列表刷新前可能标题为空
   或为默认名；下次 hook/列表会更新。
